@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const app = fs.readFileSync('web/dist/app.js', 'utf8');
 const data = JSON.parse(fs.readFileSync('web/dist/data/replay.json', 'utf8'));
-const receipt = vm.runInNewContext(app.slice(0, app.indexOf("fetch('data/replay.json'")) + '\nreplayReceipt');
+const receipt = vm.runInNewContext(app.slice(0, app.indexOf("loadSnapshot().then(")) + '\nreplayReceipt');
 test('all browser downloads match independent CLI records with and without hindsight', () => {
   const python = `import json
 from cascade.replay import load_replay, receipt
