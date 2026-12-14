@@ -90,6 +90,12 @@ function renderReview() {
   setText('reviewHeading', row.airport + ' · ' + clock(receipt.cutoff) + ' UTC');
   setText('reviewWindow', longDate(receipt.cutoff) + ' · ' + formatWindow(receipt.cutoff));
   setText('recordForecast', pct(row.forecast_rate, 1));
+  // Rebuild the live summary from the same receipt on every change. During
+  // autoplay avoid queuing a spoken forecast for each passing frame.
+  const summary = row.scheduled
+    ? (reveal ? 'Final disruption ' + pct(row.final_rate, 1) : 'Forecast disruption ' + pct(row.forecast_rate, 1))
+    : 'No departures scheduled';
+  setText('announcement', state.timer === null ? `${row.airport}, ${stamp(receipt.cutoff)}. ${summary}.` : '');
   setText('recordSchedule', row.scheduled ? fmt(row.scheduled) + ' scheduled departures' : 'No departures scheduled');
   setText('eventClock', stamp(row.max_event_available_at));
   setText('weatherClock', stamp(row.weather_available_at));
@@ -312,7 +318,6 @@ function renderMap() {
 function selectAirport(code) {
   const focus = captureControlFocus(); if (focus && focus.surface !== 'policy') focus.key = code;
   stopPlayback(); state.airport = code; renderMap(); renderAirport(); renderReview(); updateQuery(); restoreControlFocus(focus);
-  setText('announcement', `${code} selected. ${state.mode === 'forecast' ? 'Forecast' : 'Final'} disruption ${pct(rate(selectedRow()))}.`);
 }
 function renderTimeline() {
   const svg = $('timeline'); svg.replaceChildren();
@@ -457,7 +462,7 @@ function bindEvents() {
   $('budgetSelect').addEventListener('change', event => { stopPlayback(); state.budget = Number(event.target.value); renderScenarios(); updateQuery(); });
   $('policySelect').addEventListener('change', event => choosePolicy(event.target.value));
   $('playPause').addEventListener('click', () => {
-    if (state.timer !== null) { stopPlayback(); return; }
+    if (state.timer !== null) { stopPlayback(); renderReview(); return; }
     if (state.frame >= day().frames.length - 1) state.frame = 0;
     state.timer = setInterval(() => { state.frame = Math.min(day().frames.length - 1, state.frame + 1); if (state.frame >= day().frames.length - 1) stopPlayback(); render(); }, 1200);
     render();

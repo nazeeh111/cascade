@@ -57,6 +57,16 @@ async function run(browser, width) {
     assert.equal(new URL(page.url()).searchParams.get('airport'),'BWI');
     await page.screenshot({path:`build/screens/${width}-outcomes.png`, fullPage:true});
     await audit(page,width);
+    const summary = (date, time, reading) => byId('announcement').textContent()
+      .then(text=>assert.equal(text, `BWI, ${date} · ${time} UTC. ${reading}.`));
+    await summary('19 Oct 2023','16:00','Final disruption 64.3%');
+    await byId('reviewToggle').press('Enter');
+    await summary('19 Oct 2023','16:00','Forecast disruption 26.8%');
+    await byId('outcomeMode').press('Enter');
+    await chart.press('Enter');
+    await byId('forecastMode').press('Enter');
+    await summary('19 Oct 2023','16:00','Forecast disruption 26.8%');
+    await byId('reviewToggle').press('Enter');
     await page.reload();
     await byId('errorReview').waitFor();
     assert.match(await byId('reviewHeading').textContent(),/BWI/);
@@ -66,6 +76,12 @@ async function run(browser, width) {
     await byId('cutoffSlider').press('ArrowRight');
     assert.equal(await byId('cutoffTime').textContent(),'17:00');
     assert.match(await byId('scenarioContext').textContent(), /16:00/);
+    await summary('19 Oct 2023','17:00','Forecast disruption 39.5%');
+    await byId('stepBack').press('Enter');
+    await summary('19 Oct 2023','16:00','Forecast disruption 26.8%');
+    await byId('stepNext').press('Enter');
+    await byId('daySelect').selectOption({label:'17 Nov 2023'});
+    await summary('17 Nov 2023','17:00','Forecast disruption 18.4%');
     await page.goto(url.replace('16%3A00','08%3A00').replace('2023-10-19','2023-11-17'));
     await byId('intervalEmpty').waitFor();
     await byId('nextScheduled').press('Enter');
