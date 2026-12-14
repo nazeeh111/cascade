@@ -180,7 +180,7 @@ function restoreControlFocus(focus) {
   [...$(container).querySelectorAll(selector)].find(control => control.dataset[field] === focus.key)?.focus({ preventScroll: true });
 }
 function readUrlState() {
-  const params = new URLSearchParams(location.search);
+  const params = new URLSearchParams(location.protocol === 'file:' ? '' : location.search);
   state.day = Math.max(0, state.data.days.findIndex(item => item.date === params.get('day')));
   state.airport = airports().some(item => item.airport === params.get('airport')) ? params.get('airport') : (airports().some(item => item.airport === 'DEN') ? 'DEN' : airports()[0]?.airport);
   state.mode = params.get('view') === 'outcome' ? 'outcome' : 'forecast';

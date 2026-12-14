@@ -6,6 +6,8 @@ const {chromium} = require('playwright-core');
 const axe = require('axe-core');
 const url = 'http://127.0.0.1:8768/?day=2023-10-19&cutoff=16%3A00&airport=DEN#review';
 
+const later = '?day=2023-11-17&cutoff=16%3A00&airport=BWI&view=outcome#review';
+
 async function audit(page, width) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   await page.evaluate(axe.source);
@@ -49,8 +51,24 @@ async function portable(browser, width, forecast, outcome) {
     await page.reload();
     await page.locator('#review').waitFor();
     assert.deepEqual(await download(page),forecast);
+    await page.goto(entry+later);
+    async function expectDefault() {
+      await page.locator('#review').waitFor();
+      assert.equal(await page.locator('#announcement').textContent(),
+        'DEN, 19 Oct 2023 · 16:00 UTC. Forecast disruption 30.4%.');
+      assert.equal(await page.locator('#finalRate').textContent(),'');
+      assert(await page.locator('#recordFinal').isHidden());
+      assert.deepEqual(await download(page), forecast);
+    }
+    await expectDefault();
+    await page.locator('#reviewToggle').press('Enter');
+    assert.deepEqual(await download(page),outcome);
+    await page.locator('#reviewToggle').press('Enter');
+    await expectDefault();
+    await page.reload();
+    await expectDefault();
     assert.deepEqual(faults,[]);
-    console.log('Offline forecast, outcome, section anchors, notices and reset passed at',width);
+    console.log('Offline forecast, outcome, section anchors, notices, query reset and reload passed at',width);
   } finally {await page.close();}
 }
 
@@ -117,6 +135,10 @@ async function run(browser, width) {
     await byId('stepNext').press('Enter');
     await byId('daySelect').selectOption({label:'17 Nov 2023'});
     await summary('17 Nov 2023','17:00','Forecast disruption 18.4%');
+    await page.goto(new URL(later,url).href);
+    await byId('errorReview').waitFor();
+    await summary('17 Nov 2023','16:00','Final disruption 8.7%');
+    assert.equal((await download(page)).mode,'outcome');
     await page.goto(url.replace('16%3A00','08%3A00').replace('2023-10-19','2023-11-17'));
     await byId('intervalEmpty').waitFor();
     await byId('nextScheduled').press('Enter');
