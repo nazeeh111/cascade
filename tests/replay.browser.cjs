@@ -1,9 +1,12 @@
 // Exercise the exact production export, with no external data requests.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright-core');
 const axe = require('axe-core');
 const url = 'http://127.0.0.1:8768/?day=2023-10-19&cutoff=16%3A00&airport=DEN#review';
+
+const later = '?day=2023-11-17&cutoff=16%3A00&airport=BWI&view=outcome#review';
 
 async function audit(page, width) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -20,6 +23,55 @@ async function download(page) {
   const [file] = await Promise.all([page.waitForEvent('download'),page.locator('#saveReview').press('Enter')]);
   return JSON.parse(fs.readFileSync(await file.path(),'utf8'));
 }
+async function portable(browser, width, forecast, outcome) {
+  const page = await browser.newPage({offline:true,viewport:{width,height:900},reducedMotion:'reduce'});
+  const entry = pathToFileURL('build/Cascade.html').href;
+  const faults = [];
+  page.on('request', request => {
+    if (!request.url().startsWith(entry) && /^https?:|^file:/.test(request.url())) {
+      faults.push(request.url().split(':')[0]);
+    }
+  });
+  page.on('pageerror', error => faults.push(error.message));
+  try {
+    await page.goto(entry+'#review');
+    await page.locator('#review').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(await page.evaluate(() => document.fonts.check('18px Manrope')));
+    assert.match(await page.locator('#networkMap image').first().getAttribute('href'), /^data:image\/svg\+xml/);
+    await audit(page,width);
+    assert.deepEqual(await download(page),forecast);
+    await page.locator('#reviewToggle').press('Enter');
+    assert.deepEqual(await download(page),outcome);
+    await page.getByRole('link',{name:'Cascade home'}).press('Enter');
+    await page.waitForURL(/#workspace$/);
+    assert.equal(await page.locator('#finalRate').textContent(),'53.6%');
+    await page.locator('details summary').filter({hasText:'Offline edition'}).press('Enter');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width);
+    await page.reload();
+    await page.locator('#review').waitFor();
+    assert.deepEqual(await download(page),forecast);
+    await page.goto(entry+later);
+    async function expectDefault() {
+      await page.locator('#review').waitFor();
+      assert.equal(await page.locator('#announcement').textContent(),
+        'DEN, 19 Oct 2023 · 16:00 UTC. Forecast disruption 30.4%.');
+      assert.equal(await page.locator('#finalRate').textContent(),'');
+      assert(await page.locator('#recordFinal').isHidden());
+      assert.deepEqual(await download(page), forecast);
+    }
+    await expectDefault();
+    await page.locator('#reviewToggle').press('Enter');
+    assert.deepEqual(await download(page),outcome);
+    await page.locator('#reviewToggle').press('Enter');
+    await expectDefault();
+    await page.reload();
+    await expectDefault();
+    assert.deepEqual(faults,[]);
+    console.log('Offline forecast, outcome, section anchors, notices, query reset and reload passed at',width);
+  } finally {await page.close();}
+}
+
 async function run(browser, width) {
   const page = await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
   const byId = id => page.locator('#'+id);
@@ -49,6 +101,7 @@ async function run(browser, width) {
     assert.equal(exposed.network.disrupted,102);
     assert.equal(exposed.network.scheduled,202);
     assert.equal(exposed.model_run,frozen.model_run);
+    await portable(browser,width,frozen,exposed);
     const chart = page.locator('.contribution[data-airport=BWI]');
     await chart.press('Enter');
     assert.equal(await page.locator('.contribution:focus').getAttribute('data-airport'),'BWI');
@@ -82,6 +135,10 @@ async function run(browser, width) {
     await byId('stepNext').press('Enter');
     await byId('daySelect').selectOption({label:'17 Nov 2023'});
     await summary('17 Nov 2023','17:00','Forecast disruption 18.4%');
+    await page.goto(new URL(later,url).href);
+    await byId('errorReview').waitFor();
+    await summary('17 Nov 2023','16:00','Final disruption 8.7%');
+    assert.equal((await download(page)).mode,'outcome');
     await page.goto(url.replace('16%3A00','08%3A00').replace('2023-10-19','2023-11-17'));
     await byId('intervalEmpty').waitFor();
     await byId('nextScheduled').press('Enter');

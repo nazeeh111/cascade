@@ -180,7 +180,7 @@ function restoreControlFocus(focus) {
   [...$(container).querySelectorAll(selector)].find(control => control.dataset[field] === focus.key)?.focus({ preventScroll: true });
 }
 function readUrlState() {
-  const params = new URLSearchParams(location.search);
+  const params = new URLSearchParams(location.protocol === 'file:' ? '' : location.search);
   state.day = Math.max(0, state.data.days.findIndex(item => item.date === params.get('day')));
   state.airport = airports().some(item => item.airport === params.get('airport')) ? params.get('airport') : (airports().some(item => item.airport === 'DEN') ? 'DEN' : airports()[0]?.airport);
   state.mode = params.get('view') === 'outcome' ? 'outcome' : 'forecast';
@@ -189,6 +189,8 @@ function readUrlState() {
   selectInitialFrame(params.get('cutoff'));
 }
 function updateQuery() {
+  // A portable attachment has no shareable server URL. Keep section anchors local.
+  if (location.protocol === 'file:') return;
   const params = new URLSearchParams(); params.set('day', day()?.date || ''); params.set('cutoff', clock(frame()?.cutoff)); params.set('airport', state.airport || '');
   if (state.mode !== 'forecast') params.set('view', state.mode);
   if (state.budget !== null) params.set('budget', String(state.budget));
@@ -467,7 +469,9 @@ function bindEvents() {
     state.timer = setInterval(() => { state.frame = Math.min(day().frames.length - 1, state.frame + 1); if (state.frame >= day().frames.length - 1) stopPlayback(); render(); }, 1200);
     render();
   });
-  window.addEventListener('popstate', () => { stopPlayback(); readUrlState(); render(); });
+  if (location.protocol !== 'file:') {
+    window.addEventListener('popstate', () => { stopPlayback(); readUrlState(); render(); });
+  }
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlayback(); });
   window.addEventListener('pagehide', stopPlayback);
   let resizeFrame;
@@ -476,7 +480,15 @@ function bindEvents() {
   const observer = new IntersectionObserver(entries => { for (const entry of entries) { if (entry.isIntersecting) navigation.forEach(anchor => anchor.classList.toggle('nav-active', anchor.hash === `#${entry.target.id}`)); } }, { rootMargin: '-10% 0px -65% 0px' });
   ['workspace', 'recovery', 'evidence'].forEach(id => observer.observe($(id)));
 }
-fetch('data/replay.json', { cache: 'no-cache' }).then(response => { if (!response.ok) throw new Error(`Snapshot request returned HTTP ${response.status}.`); return response.json(); }).then(initialize).catch(error => {
+async function loadSnapshot() {
+  const packed = $('localReplay');
+  if (packed) return JSON.parse(packed.textContent);
+  const response = await fetch('data/replay.json', { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`Snapshot request returned HTTP ${response.status}.`);
+  return response.json();
+}
+
+loadSnapshot().then(initialize).catch(error => {
   stopPlayback(); $('app').hidden = true; $('loadMessage').hidden = false;
   $('loadMessage').classList.add('error'); $('loadMessage').setAttribute('role', 'alert');
   $('loadMessage').innerHTML = `<span class="tiny-label">REPLAY UNAVAILABLE</span><h2>The historical snapshot could not be loaded.</h2><p>Try again, or open the source and rebuild guide.</p><div class="load-actions"><button type="button" id="retrySnapshot">Try again</button>${externalLink(repo, 'Open the source', 'text-link')}</div><details><summary>Technical details</summary><p>${escapeHtml(error.message)}</p></details>`;

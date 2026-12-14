@@ -32,6 +32,8 @@ jobs:
       - name: Compare all replay receipts and exercise the static application
         run: |
           node --test tests/replay.test.cjs
+          mkdir -p build
+          python -I -S scripts/build_portable.py build/Cascade.html
           npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.65.0 axe-core@4.12.1
           python -m http.server 8768 --bind 127.0.0.1 --directory dist &
           server=$!

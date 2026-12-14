@@ -43,4 +43,12 @@ Default cutoff is 16:00 UTC when present; otherwise middle frame. Query paramete
 
 Design: paper and slate operational atlas, green / amber / coral stress bins, quiet geographic grid, compact monospace timing. All source links have safe URL handling and inserted data is escaped. Public source URL is configurable in metadata.
 
+The optional `python3 -I -S scripts/build_portable.py Cascade.html` packs a trusted checkout into one new file.
+It checks the asset references and all recorded frames before writing. It reads a local JSON element through the
+same initialization path as the server response. Section links in a local file do not change the active selection.
+On disk the viewer ignores query parameters and starts over at the default forecast on a fresh open. The export keeps the
+data, code, map and font licenses. Like the [Plotly](https://plotly.com/python/interactive-html-export/) and
+[Bokeh](https://docs.bokeh.org/en/latest/docs/user_guide/output/embed.html) standalone exports, this trades a
+larger HTML file for a view with no background fetches. The recorded history remains the source of truth.
+
 After CSS or JavaScript edits, run `python scripts/version_web_assets.py` to refresh content fingerprints, then `python scripts/build_site.py`. The build rejects stale fingerprints.

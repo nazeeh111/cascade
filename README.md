@@ -33,11 +33,23 @@ The first JSON receipt includes the forecast, observation times and scheduled de
 
 Denver contributes **+3.21 percentage points** to the network difference. In **Final outcomes**, select a bar to inspect the airport and its label time. [Read the formula and limits](docs/DESIGN.md#forecast-review). Four dates were chosen retrospectively for contrast. Do not add overlapping windows as if they represented distinct flights.
 
+## Open the replay without a server
+
+With Python 3.12, build one HTML file from the checkout. No warehouse install or download is needed.
+
+```sh
+python3 -I -S scripts/build_portable.py Cascade.html
+```
+
+Open `Cascade.html` in a browser. The first view shows the forecast for Denver at 16:00 UTC on October 19. Download its JSON, reveal the later outcomes and download again. The two records identify the same window. Only the second includes the final disruption counts.
+
+The file includes four historical days, the eight-airport network, the local map and typeface, and [attribution](DATA_LICENSE.md). All outcome data are present in the file, so hiding them is a reading aid. Reopen it to reset the view. External source links need a connection. Use the served app below to share a selection by URL.
+
 <a id="reproduce"></a>
 
 ## Run locally
 
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/). Use the checked lock and bundled 2.5 MiB licensed subset:
+The small real-data quickstart rebuilds a selected sample from 2.5 MiB of licensed data. Use Python 3.12, [uv](https://docs.astral.sh/uv/) and the checked lock file.
 
 ```sh
 git clone https://github.com/nazeeh111/cascade.git
