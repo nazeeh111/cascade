@@ -11,3 +11,6 @@ build-backend = "hatchling.build"
 packages = ["cascade"]
 [project.scripts]
 cascade = "cascade.cli:main"
+
+[tool.hatch.build.targets.wheel.force-include]
+"web/dist/data/replay.json" = "cascade/replay.json"

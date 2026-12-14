@@ -25,3 +25,13 @@ Scientific data, model/scenario identities and generating SQL remain the v0.1.0 
 The [interaction review](INTERACTION_REVIEW.md) records the complete replay, recovery, evidence and failure-state pass. Recovery selections now survive reload/history; playback retains keyboard focus; fixed budgets, empty intervals and midnight boundaries are explicit. Model names remain visible while narrow-screen metrics scroll. Secondary text uses #526b70, with measured contrast of 5.68:1 on white, 5.13:1 on paper and 4.78:1 on the pale green panel. This is a targeted contrast check, not a claim of a complete accessibility certification.
 
 Browser assets use SHA-256-derived query fingerprints. Run `python scripts/version_web_assets.py` after CSS/JS edits; the publication build checks that they match.
+
+## Forecast review
+
+The day list is chronological. Its retrospective ordinary or high-disruption label appears only in **Final outcomes**. The selection itself still uses hindsight. The JSON file underlying the application contains all cases, so hiding a field is a learning aid, never access control. The separate simulator stays pinned to 16:00 UTC.
+
+In each two-hour window, let `nᵢ` be scheduled departures at airport `i`, `pᵢ` the predicted disruption rate and `yᵢ` the final rate. With `N = Σ nᵢ`, the airport contributes `100 × (yᵢ − pᵢ) × nᵢ/N` percentage points. Summing contributions gives the network difference. This is a [bottom-up aggregation](https://otexts.com/fpp3/reconciliation.html) of expected and observed counts. A contribution explains arithmetic, not why a flight was delayed. Zero schedules have no rates. Malformed or partial scheduled cohorts cannot silently change the denominator.
+
+The [BTS reporting threshold](https://www.transtats.bts.gov/HomeDrillChart.asp) is 15 minutes at the gate. Cascade also includes cancellations in the disrupted count. [NOAA hourly observations](https://www.ncei.noaa.gov/products/land-based-station/integrated-surface-database) are archival. The replay’s publication times follow the declared lag assumptions, including a minimum 14-hour delay before outcome labels.
+
+For the selected 19 October 2023 window, BWI has the largest positive contribution at +5.20 pp. DEN contributes +3.21 pp. The network forecast is 26.38% and the final rate is 50.50%. The two numbers differ by 24.12 pp after rounding. The exact values are in the download.

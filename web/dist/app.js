@@ -29,6 +29,128 @@ function weightedRate(items, key) {
   for (const row of items) { const n = scheduled(row), value = number(row[key]); if (n !== null && n > 0 && value !== null) { total += n * value; count += n; } }
   return count ? total / count : null;
 }
+// All rates use the departures scheduled in this one two-hour window.
+// A blank rate never becomes zero or quietly shrinks the denominator.
+function replayReceipt(data, current, airport, reveal) {
+  const cutoff = utcDate(current.cutoff);
+  const iso = date => date.toISOString().replace('.000Z', 'Z');
+  const roster = new Set(data.airports.map(row => row.airport));
+  const cells = current.airports;
+  if (!cutoff || !roster.has(airport) || cells.length !== roster.size ||
+      cells.some(row => !roster.delete(row.airport) || !Number.isSafeInteger(row.scheduled) || row.scheduled < 0)) {
+    throw Error('The selected window needs one schedule for each study airport.');
+  }
+  const total = cells.reduce((sum, row) => sum + row.scheduled, 0);
+  const rateFor = (rate, n) => {
+    if (n ? !Number.isFinite(rate) || rate < 0 || rate > 1 : rate !== null) {
+      throw Error('The stored rate does not match its scheduled window.');
+    }
+    return rate;
+  };
+  let expected = 0, actual = 0;
+  const airports = cells.map(source => {
+    const n = source.scheduled, prediction = rateFor(source.prediction, n);
+    const row = { airport: source.airport, scheduled: n, forecast_rate: prediction };
+    if (n) expected += n * prediction;
+    for (const key of ['weather_available_at', 'max_event_available_at']) {
+      const date = source[key] === null ? null : utcDate(source[key]);
+      if ((source[key] !== null && !date) || date > cutoff) throw Error('Observation unavailable at cutoff.');
+      row[key] = date ? iso(date) : null;
+    }
+    if (reveal) {
+      const final = rateFor(source.target_rate, n), available = utcDate(source.label_available_at);
+      if (!available || available - cutoff < 14 * 3600000) throw Error('Invalid label maturity.');
+      const count = n ? Math.round(n * final) : null;
+      if (n && Math.abs(count - n * final) > 1e-8) throw Error('The final count cannot be recovered.');
+      if (n) actual += count;
+      const error = n ? (final - prediction) * 100 : null;
+      Object.assign(row, { final_rate: final, disrupted: count, difference_pp: error,
+        contribution_pp: n ? error * n / total : null, label_available_at: n ? iso(available) : null });
+    }
+    return row;
+  });
+  const network = { scheduled: total, forecast_rate: total ? expected / total : null };
+  if (reveal) Object.assign(network, { final_rate: total ? actual / total : null,
+    disrupted: total ? actual : null, difference_pp: total ? (actual - expected) * 100 / total : null });
+  return { schema: 'cascade.replay.v1', mode: reveal ? 'outcome' : 'forecast', cutoff: iso(cutoff),
+    end_exclusive: iso(new Date(cutoff.getTime() + 2 * 3600000)), selected_airport: airport,
+    model_run: data.meta.model_run, source_snapshot: data.meta.source_snapshot, network, airports };
+}
+
+const signedPoints = value => value === null ? '—' :
+  (value > 0 ? '+' : value < 0 ? '−' : '') + fmt(Math.abs(value), 2) + ' pp';
+function stamp(value) {
+  return value ? `${longDate(value)} · ${clock(value)} UTC` : 'Unavailable';
+}
+function renderReview() {
+  const reveal = state.mode === 'outcome';
+  const receipt = replayReceipt(state.data, frame(), state.airport, reveal);
+  const { network, airports } = receipt;
+  const row = airports.find(cell => cell.airport === state.airport);
+  setText('reviewHeading', row.airport + ' · ' + clock(receipt.cutoff) + ' UTC');
+  setText('reviewWindow', longDate(receipt.cutoff) + ' · ' + formatWindow(receipt.cutoff));
+  setText('recordForecast', pct(row.forecast_rate, 1));
+  // Rebuild the live summary from the same receipt on every change. During
+  // autoplay avoid queuing a spoken forecast for each passing frame.
+  const summary = row.scheduled
+    ? (reveal ? 'Final disruption ' + pct(row.final_rate, 1) : 'Forecast disruption ' + pct(row.forecast_rate, 1))
+    : 'No departures scheduled';
+  setText('announcement', state.timer === null ? `${row.airport}, ${stamp(receipt.cutoff)}. ${summary}.` : '');
+  setText('recordSchedule', row.scheduled ? fmt(row.scheduled) + ' scheduled departures' : 'No departures scheduled');
+  setText('eventClock', stamp(row.max_event_available_at));
+  setText('weatherClock', stamp(row.weather_available_at));
+  $('recordFinal').hidden = !reveal;
+  $('labelTiming').hidden = !reveal;
+  $('errorReview').hidden = !reveal;
+  $('beforeReveal').hidden = reveal;
+  setText('finalRate', reveal ? pct(row.final_rate, 1) : '');
+  setText('finalCount', !reveal ? '' : row.scheduled ? `${row.disrupted} of ${row.scheduled} disrupted` : 'No rate');
+  setText('labelClock', !reveal ? '' : row.scheduled ? stamp(row.label_available_at) : 'No label');
+  setText('reviewToggle', reveal ? 'Hide final outcomes' : 'Reveal final outcomes');
+  $('reviewToggle').setAttribute('aria-expanded',String(reveal));
+  const list = $('contributions');
+  list.replaceChildren();
+  setText('networkError', '');
+  setText('networkComparison', '');
+  setText('airportDifference', '');
+  if (!reveal) return;
+  if (!network.scheduled) {
+    setText('networkError','No departures');
+    setText('networkComparison','No network difference can be calculated at this cutoff.');
+    return;
+  }
+  setText('networkError',signedPoints(network.difference_pp));
+  setText('networkComparison',`${pct(network.forecast_rate,1)} forecast → ${pct(network.final_rate,1)} final · ${network.disrupted} of ${network.scheduled} disrupted`);
+  setText('airportDifference',row.scheduled ?
+    `${row.airport} finished ${signedPoints(row.difference_pp)} from forecast. Its ${row.scheduled} departures contributed ${signedPoints(row.contribution_pp)} to the network difference.` :
+    row.airport + ' had no scheduled departures in this window.');
+  const ranked = airports.filter(item => item.scheduled).sort((a,b) =>
+    Math.abs(b.contribution_pp) - Math.abs(a.contribution_pp) || a.airport.localeCompare(b.airport));
+  const peak = Math.abs(ranked[0].contribution_pp) || 1;
+  for (const item of ranked) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'contribution';
+    button.dataset.airport = item.airport;
+    button.setAttribute('aria-pressed',String(item.airport === row.airport));
+    const left = item.contribution_pp < 0;
+    const width = 50 * Math.abs(item.contribution_pp) / peak;
+    button.innerHTML = `<strong>${escapeHtml(item.airport)}</strong><span class="error-axis" aria-hidden="true"><i class="${left ? 'below' : 'above'}" style="width:${width}%"></i></span><span>${signedPoints(item.contribution_pp)}</span>`;
+    button.addEventListener('click', () => selectAirport(item.airport));
+    list.append(button);
+  }
+}
+function downloadReview() {
+  stopPlayback();
+  const receipt = replayReceipt(state.data, frame(), state.airport, state.mode === 'outcome');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)+'\n'], {type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `cascade-${day().date}-${clock(frame().cutoff).slice(0,2)}Z-${state.airport}-${state.mode}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function svgElement(tag, attrs = {}, text) { const el = document.createElementNS(SVG_NS, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); if (text !== undefined) el.textContent = text; return el; }
 function link(id, url) { if (!url) return; $(id).href = safeUrl(url); $(id).target = '_blank'; $(id).rel = 'noopener noreferrer'; }
 function setText(id, value) { $(id).textContent = value ?? '—'; }
@@ -47,13 +169,14 @@ function localAirportTime(airport) {
 function captureControlFocus() {
   const active = document.activeElement;
   if (active?.classList.contains('airport-node')) return { surface: 'map', key: active.dataset.airport };
+  if (active?.classList.contains('contribution')) return { surface: 'contributions', key: active.dataset.airport };
   if (active?.classList.contains('airport-row')) return { surface: 'list', key: active.dataset.airport };
   if (active?.classList.contains('policy-choice')) return { surface: 'policy', key: active.dataset.policy };
   return null;
 }
 function restoreControlFocus(focus) {
   if (!focus) return;
-  const [container, selector, field] = focus.surface === 'map' ? ['networkMap', '.airport-node', 'airport'] : focus.surface === 'list' ? ['airportList', '.airport-row', 'airport'] : ['scenarioTable', '.policy-choice', 'policy'];
+  const [container, selector, field] = focus.surface === 'map' ? ['networkMap', '.airport-node', 'airport'] : focus.surface === 'contributions' ? ['contributions', '.contribution', 'airport'] : focus.surface === 'list' ? ['airportList', '.airport-row', 'airport'] : ['scenarioTable', '.policy-choice', 'policy'];
   [...$(container).querySelectorAll(selector)].find(control => control.dataset[field] === focus.key)?.focus({ preventScroll: true });
 }
 function readUrlState() {
@@ -76,11 +199,16 @@ function initialize(data) {
   if (!data || !Array.isArray(data.airports) || !data.airports.length || !Array.isArray(data.days) || !data.days.length) throw new Error('The snapshot does not contain replay days and airport metadata.');
   data.days = data.days.filter(item => Array.isArray(item.frames) && item.frames.length);
   if (!data.days.length) throw new Error('The snapshot has no hourly frames to replay.');
+  data.days.sort((a,b) => a.date.localeCompare(b.date));
+  for (const item of data.days) {
+    for (const current of item.frames) replayReceipt(data, current, data.airports[0].airport, true);
+  }
   state.data = data;
   readUrlState();
   $('daySelect').innerHTML = data.days.map((item, index) => `<option value="${index}">${escapeHtml(longDate(item.date))}</option>`).join('');
   $('daySelect').value = state.day;
   const meta = data.meta || {};
+  $('selectionLimit').hidden = meta.model_run !== 'model-2023-3285fe6404fb';
   link('repoLink', meta.repository_url || repo); link('footerRepo', meta.repository_url || repo);
   link('mapSql', meta.sql_url || `${repo}/blob/main/dbt/models/marts/features.sql`);
   link('edgeSql',meta.edge_sql_url || `${repo}/blob/main/sql/app_edges.sql`); link('scenarioSql',meta.scenario_sql_url || `${repo}/blob/main/sql/scenario_inputs.sql`);
@@ -111,13 +239,13 @@ function render() {
   const current = frame(), items = rows();
   $('workspace').dataset.view = state.mode;
   $('daySelect').value = state.day;
-  setText('dayKind', day().label || (day().kind === 'stress' ? 'HIGH DISRUPTION' : 'ORDINARY DAY'));
-  $('dayKind').classList.toggle('stress', day().kind === 'stress' || day().kind === 'severe');
+  const isForecast = state.mode === 'forecast';
+  setText('dayKind', isForecast ? 'HISTORICAL' : day().label);
+  $('dayKind').classList.toggle('stress', !isForecast && (day().kind === 'stress' || day().kind === 'severe'));
   setText('cutoffDate', longDate(day().date)); setText('cutoffTime', clock(current.cutoff)); setText('sliderTime', `${clock(current.cutoff)} UTC`);
   $('cutoffSlider').value = state.frame;
   $('cutoffSlider').setAttribute('aria-valuetext', `${clock(current.cutoff)} UTC on ${longDate(day().date)}`);
   $('stepBack').disabled = state.frame === 0; $('stepNext').disabled = state.frame === day().frames.length - 1;
-  const isForecast = state.mode === 'forecast';
   $('forecastMode').classList.toggle('active', isForecast); $('outcomeMode').classList.toggle('active', !isForecast);
   $('forecastMode').setAttribute('aria-pressed', String(isForecast)); $('outcomeMode').setAttribute('aria-pressed', String(!isForecast));
   setText('scheduledStat', fmt(sumAvailable(items.map(scheduled))));
@@ -135,7 +263,7 @@ function render() {
   setText('mapNote', isForecast ? 'Color: predicted disruption in the next 2h. Node size: scheduled departure volume. Select an airport.' : 'Color: final disruption in the next 2h. Node size: scheduled volume. Outcomes were unknown at cutoff.');
   setText('airportListMetric', isForecast ? 'FORECAST' : 'FINAL OUTCOME');
   setText('replayContext',`Question: where is next-2h departure disruption concentrated? Denominator: ${fmt(sumAvailable(items.map(scheduled)))} scheduled WN departures at the eight focal airports. Finding: ${pct(weightedRate(items,isForecast?'prediction':'target_rate'),1)} ${isForecast?'predicted':'observed final'} disruption. Limit: final schedules and feed latencies are assumed; selected carrier/network only. Decision: compare rate with demand, then inspect the bounded recovery experiment.`);
-  renderMap(); renderTimeline(); renderAirport(); renderScenarios(); syncPlayback(); updateQuery(); restoreControlFocus(focus);
+  renderMap(); renderTimeline(); renderAirport(); renderReview(); renderScenarios(); syncPlayback(); updateQuery(); restoreControlFocus(focus);
 }
 const project = (lon, lat) => [65 + (lon + 126) / 58 * 770, 365 - (lat - 25) / 24 * 300];
 function renderMap() {
@@ -189,8 +317,7 @@ function renderMap() {
 }
 function selectAirport(code) {
   const focus = captureControlFocus(); if (focus && focus.surface !== 'policy') focus.key = code;
-  state.airport = code; renderMap(); renderAirport(); updateQuery(); restoreControlFocus(focus);
-  setText('announcement', `${code} selected. ${state.mode === 'forecast' ? 'Forecast' : 'Final'} disruption ${pct(rate(selectedRow()))}.`);
+  stopPlayback(); state.airport = code; renderMap(); renderAirport(); renderReview(); updateQuery(); restoreControlFocus(focus);
 }
 function renderTimeline() {
   const svg = $('timeline'); svg.replaceChildren();
@@ -226,7 +353,10 @@ function renderTimeline() {
   const currentX = x(state.frame); svg.append(svgElement('line', { x1: currentX, x2: currentX, y1: 2, y2: bottom + 5, class: 'chart-cutoff' }));
   const value = weightedRate(rows(), state.mode === 'forecast' ? 'prediction' : 'target_rate');
   if (value !== null) svg.append(svgElement('circle', { cx: currentX, cy: y(value), r: 4.5, class: 'chart-current' }));
-  svg.append(svgElement('title', {}, `Two-hour scheduled-departure disruption rates on ${day().date}; forecasts versus final outcomes. Selected cutoff ${clock(frame().cutoff)} UTC.`));
+  const title = state.mode === 'forecast' ? 'Forecast disruption through the selected cutoff' : 'Forecast and final disruption';
+  const label = `${title} on ${day().date}. Selected cutoff ${clock(frame().cutoff)} UTC.`;
+  svg.setAttribute('aria-label', label);
+  svg.append(svgElement('title', {}, label));
 }
 function renderAirport() {
   const airport = selectedAirport(), row = selectedRow(); if (!airport) return;
@@ -303,7 +433,7 @@ function renderProvenance() {
   if (meta.flight_count) details.push(`${fmt(meta.flight_count)} source-scope flights`);
   if (meta.generated_at) details.push(`Exported: ${meta.generated_at}`);
   setText('snapshotDetail', details.join(' · ') || 'Inspect source manifests, generating SQL, and model-run artifacts in the public repository.');
-  const items = state.data.provenance?.length ? state.data.provenance : [{ label: 'Source snapshots', url: meta.source_url || `${repo}/blob/main/data/manifest.json` }, { label: 'SQL warehouse', url: meta.sql_url || `${repo}/tree/main/dbt` }, { label: 'Model run', url: meta.model_url || `${repo}/blob/main/reports/model_evaluation.json` }, { label: 'Rebuild guide', url: `${repo}#reproduce` }];
+  const items = state.data.provenance?.length ? state.data.provenance : [{ label: 'Source snapshots', url: meta.source_url || `${repo}/blob/main/data/manifest.json` }, { label: 'SQL warehouse', url: meta.sql_url || `${repo}/tree/main/dbt` }, { label: 'Model run', url: meta.model_url || `${repo}/blob/main/reports/model_evaluation.json` }, { label: 'Rebuild guide', url: `${repo}#run-locally` }];
   $('provenanceLinks').innerHTML = items.map(item => externalLink(item.url, item.label || item.name || 'Evidence')).join('');
 }
 function syncPlayback() {
@@ -321,12 +451,18 @@ function bindEvents() {
   $('stepBack').addEventListener('click', () => { stopPlayback(); state.frame = Math.max(0, state.frame - 1); render(); });
   $('stepNext').addEventListener('click', () => { stopPlayback(); state.frame = Math.min(day().frames.length - 1, state.frame + 1); render(); });
   $('nextScheduled').addEventListener('click', () => { const index = day().frames.findIndex((item, i) => i > state.frame && sumAvailable((item.airports || []).map(scheduled)) > 0); if (index >= 0) { stopPlayback(); state.frame = index; render(); $('cutoffSlider').focus({ preventScroll: true }); } });
+  $('reviewToggle').addEventListener('click', () => {
+    stopPlayback();
+    state.mode = state.mode === 'forecast' ? 'outcome' : 'forecast';
+    render();
+  });
+  $('saveReview').addEventListener('click', downloadReview);
   $('forecastMode').addEventListener('click', () => { stopPlayback(); state.mode = 'forecast'; render(); });
   $('outcomeMode').addEventListener('click', () => { stopPlayback(); state.mode = 'outcome'; render(); });
   $('budgetSelect').addEventListener('change', event => { stopPlayback(); state.budget = Number(event.target.value); renderScenarios(); updateQuery(); });
   $('policySelect').addEventListener('change', event => choosePolicy(event.target.value));
   $('playPause').addEventListener('click', () => {
-    if (state.timer !== null) { stopPlayback(); return; }
+    if (state.timer !== null) { stopPlayback(); renderReview(); return; }
     if (state.frame >= day().frames.length - 1) state.frame = 0;
     state.timer = setInterval(() => { state.frame = Math.min(day().frames.length - 1, state.frame + 1); if (state.frame >= day().frames.length - 1) stopPlayback(); render(); }, 1200);
     render();

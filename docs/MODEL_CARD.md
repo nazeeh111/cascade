@@ -25,7 +25,13 @@ Labels mature no earlier than 14 hours after cutoff and later when a target gate
 
 ## Evaluation protocol
 
-Two expanding chronological validation folds evaluate August and September 2023. HGBT settings are selected from two fixed configurations by mean validation MAE. The final October–December holdout uses a fit frozen before October 1; no final-test outcomes select the model or its parameters. Reported prediction rows retain model, cutoff, airport, fold, split, predicted rate, observed rate and target denominator.
+The current implementation evaluates August and September 2023 in expanding chronological folds. Both fixed HGBT configurations and all five model families use the same validation cells. A cell can inform the decision only when its label is available **strictly before 1 October 2023 at 00:00 UTC**. Ties on the boundary are excluded. An August outcome observed during September is eligible at the October decision. After both choices are locked, October–December outcomes are scored separately. Each validation fold records its latest eligible outcome and number withheld. Missing maturity, an empty validation fold or insufficient training data stops publication.
+
+**The archived evaluation predates this correction.** Its training rows obeyed maturity, while its September validation score used every September cutoff. For example, a 30 September 10:00 UTC forecast matures no earlier than midnight on 1 October. A 23:00 cutoff also includes the first scheduled hour of October. The [archived implementation](../evidence/historical/modeling.py.txt) cannot establish that tuning was isolated from test-period information. Its release scores and selected tabular model remain historical observations. The effect of the correction on full-year results is unknown.
+
+[The negative control](../tests/test_selection.py) holds all inputs and earlier labels fixed, then reverses three labels pending at selection. Before the fix, controlled predictors switched the winning configuration and family. After the fix, both choices and the saved prediction rows agree. These constructed outcomes are control inputs only. The bundled sample includes the first three days of September and cannot measure the month-end effect.
+
+[Rolling-origin evaluation](https://otexts.com/fpp3/tscv.html) motivates the temporal split. A row gap in [TimeSeriesSplit](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html) cannot by itself enforce delayed labels across multiple airports and empty hours. The explicit maturity timestamps determine eligibility.
 
 Five models are compared:
 

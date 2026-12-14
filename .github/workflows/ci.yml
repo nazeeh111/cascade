@@ -25,3 +25,23 @@ jobs:
         run: node --check web/dist/app.js
       - name: Build supported static deployment package
         run: python scripts/build_site.py
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Compare all replay receipts and exercise the static application
+        run: |
+          node --test tests/replay.test.cjs
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.65.0 axe-core@4.12.1
+          python -m http.server 8768 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8768/ -o /dev/null
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/replay.browser.cjs
+      - name: Save forecast and comparison screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cascade-cutoffs
+          path: build/screens/*.png
+          retention-days: 7
