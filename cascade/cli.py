@@ -1,7 +1,7 @@
 """One offline quickstart, one real-data full rebuild, and inspectable steps."""
 import argparse,hashlib,json,os
 from pathlib import Path
-from .ingest import ROOT
+ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     p=argparse.ArgumentParser(description='CASCADE: real-data SQL warehouse, forecasts and bounded recovery replay')
@@ -9,7 +9,7 @@ def main():
     for name in ['warehouse','eda','model','simulate','benchmark','export','package-sample']:
         sub.add_parser(name)
     verify=sub.add_parser('verify')
-    verify.add_argument('--historical-scenarios',action='store_true',help='Verify frozen scenario evidence against the preserved historical source snapshot; does not verify current source compatibility')
+    verify.add_argument('--historical-scenarios',action='store_true',help='Check frozen evidence against both preserved model and simulation sources')
     ing=sub.add_parser('ingest',help='Download/hash-verify public partitions; completed partitions resume')
     ing.add_argument('--refresh',action='store_true',help='Re-download sources, preserving corrected prior partition bytes in data/history')
     q=sub.add_parser('quickstart',help='Build/test warehouse from bundled real subset, without network downloads')
@@ -18,7 +18,21 @@ def main():
     f.add_argument('--skip-ingest',action='store_true')
     s=sub.add_parser('serve',help='Serve the frozen real-data replay app locally')
     s.add_argument('--port',type=int,default=8765)
-    args=p.parse_args();os.chdir(ROOT)
+    replay = sub.add_parser('replay', help='Read one recorded cutoff as JSON, with outcomes hidden by default')
+    replay.add_argument('--day', default='2023-10-19', help='Recorded UTC date (default 2023-10-19)')
+    replay.add_argument('--cutoff', default='16:00', help='Hourly UTC clock HH:00 (default 16:00)')
+    replay.add_argument('--airport', default='DEN', type=str.upper, help='Selected airport (default DEN)')
+    replay.add_argument('--outcomes', action='store_true', help='Reveal later labels and actual minus forecast in percentage points')
+    args=p.parse_args()
+    if args.command == 'replay':
+        from .replay import load_replay, receipt
+        try:
+            result = receipt(load_replay(), args.day, args.cutoff, args.airport, outcomes=args.outcomes)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            replay.error(str(error))
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return
+    os.chdir(ROOT)
     if args.command=='serve':
         from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
         from functools import partial

@@ -7,11 +7,20 @@ from .ingest import ROOT,sha
 
 # This identity was admitted from the locally inspected pinned Git tree. The
 # snapshot is data only; never import or execute it.
-_HISTORICAL_SIZE = 20922
-_HISTORICAL_SHA256 = '42320d7d7dec40f2928d65dfd8b36a88522f3ea9640672cb05117014c2f9060a'
-_HISTORICAL_GIT_BLOB = '57dfb6192b9e4e85d295d21eba8a74e1d4b78686'
+_HISTORICAL = {
+    'simulation': (
+        20922, '42320d7d7dec40f2928d65dfd8b36a88522f3ea9640672cb05117014c2f9060a',
+        '57dfb6192b9e4e85d295d21eba8a74e1d4b78686',
+    ),
+    'modeling': (
+        18579, '5ed45c8a7d3d3b3a5357a726a8e84fb78e868de93d03991a4f9d06a0b11acd69',
+        'd70dada301fb5b73cd46dcde39e34ac89b6d78c1',
+    ),
+}
 
-def _historical_fingerprint():
+
+def _historical_fingerprint(module):
+    size, sha256, git_blob = _HISTORICAL[module]
     # Open once without following a final symlink; check type, size and identity
     # on the bytes captured from that descriptor, not a separately reopened path.
     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
@@ -23,22 +32,22 @@ def _historical_fingerprint():
     try:
         evidence_fd = os.open('evidence', directory_flags, dir_fd=root_fd)
         history_fd = os.open('historical', directory_flags, dir_fd=evidence_fd)
-        fd = os.open('simulation.py.txt', flags, dir_fd=history_fd)
+        fd = os.open(module + '.py.txt', flags, dir_fd=history_fd)
     finally:
         if history_fd is not None: os.close(history_fd)
         if evidence_fd is not None: os.close(evidence_fd)
         os.close(root_fd)
     try:
         meta = os.fstat(fd)
-        if not stat.S_ISREG(meta.st_mode) or meta.st_size != _HISTORICAL_SIZE:
+        if not stat.S_ISREG(meta.st_mode) or meta.st_size != size:
             raise ValueError('historical snapshot must be the bounded regular file')
         with os.fdopen(fd, 'rb', closefd=False) as source:
-            data = source.read(_HISTORICAL_SIZE + 1)
-        if len(data) != _HISTORICAL_SIZE:
+            data = source.read(size + 1)
+        if len(data) != size:
             raise ValueError('historical snapshot size changed')
         digest = hashlib.sha256(data).hexdigest()
         blob = hashlib.sha1(f'blob {len(data)}\0'.encode() + data).hexdigest()
-        if digest != _HISTORICAL_SHA256 or blob != _HISTORICAL_GIT_BLOB:
+        if digest != sha256 or blob != git_blob:
             raise ValueError('historical snapshot identity mismatch')
         return digest
     finally:
@@ -62,10 +71,20 @@ def run(*, historical_scenarios=False):
         for name,m in fold['models'].items():
             check('calibration_complete:'+fold['fold']+':'+name,sum(b['n'] for b in m['calibration_bins'])==m['n'])
     check('source_snapshot_links',replay['meta']['source_snapshot']==sha(ROOT/'data/source_manifest.json'))
-    check('model_code_fingerprint',model['implementation_sha256']==sha(ROOT/'cascade/modeling.py'))
-    current_scenario_compatible = sim['implementation_sha256']==sha(ROOT/'cascade/simulation.py')
-    scenario_fingerprint = _historical_fingerprint() if historical_scenarios else sha(ROOT/'cascade/simulation.py')
-    check('scenario_code_fingerprint',sim['implementation_sha256']==scenario_fingerprint)
+    compatibility = {}
+    for name, module, record in [('scenario', 'simulation', sim), ('model', 'modeling', model)]:
+        current = sha(ROOT / 'cascade' / (module + '.py'))
+        compatibility[module] = current == record['implementation_sha256']
+        fingerprint = _historical_fingerprint(module) if historical_scenarios else current
+        check(name + '_code_fingerprint', fingerprint == record['implementation_sha256'])
+    if not historical_scenarios:
+        lock = datetime(2023, 10, 1)
+        check('selection_lock', model.get('selection_lock_utc') == '2023-10-01T00:00:00Z')
+        validations = [fold for fold in model['folds'] if fold['split'] == 'validation']
+        check('two_mature_validation_folds', len(validations) == 2 and all(
+            datetime.fromisoformat(f['max_evaluation_label_available_at']) < lock
+            and f['evaluation_rows'] > 0 and f['withheld_pending'] >= 0 for f in validations
+        ))
     check('consistent_model_identity',model['run_id']==sim['model_run_id']==replay['meta']['model_run'])
     check('heldout_replay_days',sim['baseline_replay']['heldout_days']==92)
     check('physical_and_resource_invariants',all(sim['invariants'][x]==0 for x in ['budget_exceeded','negative_simulated_departure_delay','resource_increases_delay','aircraft_readiness_violations']) and sim['invariants']['aircraft_readiness_checks']>0)
@@ -112,9 +131,10 @@ def run(*, historical_scenarios=False):
     if historical_scenarios:
         # Historical evidence verification never overwrites a published report.
         return {'passed':True,'scope':'historical_scenarios_only','checks':len(checks),
-                'current_source_compatible':current_scenario_compatible,
+                'current_source_compatible':all(compatibility.values()),
+                'current_modules_match':compatibility,
                 'full_database_checked':False,
-                'limits':'Frozen scenario source snapshot and portable evidence only; current source is checked separately. No full database or new study was run.'}
+                'limits':'Historical simulator and model snapshots plus portable evidence only. Archived validation used cutoff dates without an October maturity guard. No full database or new study was run.'}
     (ROOT/'reports/verification.json').write_text(json.dumps(report,indent=2)+'\n')
     return {'passed':True,'checks':len(checks),'full_database_checked':database_checked}
 if __name__=='__main__':print(json.dumps(run(),indent=2))

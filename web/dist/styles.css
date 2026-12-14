@@ -153,7 +153,6 @@ main,.masthead,footer {
 .nav-index {
   font-family:var(--mono);
   font-size:9px;
-  opacity:.55;
   margin-right:7px;
 }
 .source-link {
@@ -237,7 +236,7 @@ h1 {
 }
 .scope-note strong span {
   font-weight:400;
-  color:#8aa398;
+  color:#536d64;
   margin:0 4px;
 }
 .scope-note p {
@@ -758,7 +757,7 @@ h1 {
   stroke-dasharray:3 4;
 }
 .chart-axis {
-  fill:#758983;
+  fill:#495e59;
   font:13px var(--mono);
 }
 .chart-cutoff {
@@ -775,7 +774,7 @@ h1 {
   fill:#f0f3ed;
 }
 .chart-future-label {
-  fill:#82978a;
+  fill:#4c655b;
   font:10px var(--mono);
   letter-spacing:1px;
 }
@@ -1088,7 +1087,7 @@ h1 {
 .lab-mark {
   font-size:27px;
   line-height:1;
-  color:#9c8043;
+  color:#73592c;
 }
 .scenario-grid {
   display:grid;
@@ -2806,4 +2805,123 @@ footer>a:last-child span {
     animation:none!important;
     transition:none!important;
   }
+}
+
+/* A single scheduled window links the airport timeline to the network miss. */
+.forecast-review {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);
+  gap:clamp(24px,5vw,72px);
+  margin-top:20px;
+  padding:clamp(20px,3vw,40px);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  background:var(--surface);
+  box-shadow:var(--shadow);
+  color:var(--muted);
+  font-size:13px;
+  line-height:1.65;
+}
+.forecast-review h3 {
+  font-size:clamp(24px,2.6vw,36px);
+  margin:12px 0 6px;
+  color:var(--ink);
+  font-variant-numeric:tabular-nums;
+}
+.forecast-review .tiny-label { color:var(--teal); font-size:11px; line-height:1.6 }
+#beforeReveal {
+  background:var(--teal-light);
+  border-radius:12px;
+  padding:clamp(16px,2.6vw,36px);
+}
+#beforeReveal p + p, #beforeReveal h3 + p, #airportDifference { margin-top:12px; }
+.record-rates {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+  margin:22px 0;
+  color:var(--muted);
+  font-size:12px;
+}
+.record-rates strong {
+  display:block;
+  margin:5px 0;
+  color:var(--teal);
+  font:700 clamp(28px,3.4vw,44px)/1.12 var(--sans);
+  font-variant-numeric:tabular-nums;
+  letter-spacing:-.04em;
+}
+#recordFinal strong { color:#8b472c; }
+.record-times { margin:0 0 20px; }
+.record-times > div {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 12px;
+  align-items:baseline;
+  justify-content:space-between;
+  border-top:1px solid var(--line);
+  padding:9px 0;
+}
+.record-times dd { color:var(--ink); margin:0; font:12px/1.6 var(--mono); }
+.record-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.record-actions button {
+  min-height:44px;
+  border-radius:8px;
+  padding:10px 14px;
+  color:var(--teal);
+  border:1px solid var(--teal);
+  font-weight:700;
+  font-size:13px;
+  background:white;
+}
+#reviewToggle { color:white; background:var(--teal); }
+.record-actions button:hover { text-decoration:underline; text-underline-offset:4px; }
+#airportDifference { font-weight:650; color:var(--ink); }
+#contributions { display:grid; gap:6px; margin:14px 0; }
+.contribution {
+  display:grid;
+  grid-template-columns:3.5ch 1fr 10ch;
+  gap:12px;
+  align-items:center;
+  color:var(--ink);
+  border:1px solid transparent;
+  background:#f5f7f4;
+  padding:8px 12px;
+  min-height:40px;
+  border-radius:7px;
+  text-align:right;
+  font:12px/1.5 var(--mono);
+}
+.contribution:hover { border-color:#71868c; }
+.contribution[aria-pressed="true"] { background:#e4efea; border-color:var(--teal); }
+.error-axis {
+  position:relative;
+  height:20px;
+  background:linear-gradient(90deg,transparent calc(50% - .5px),#57706f 0,#57706f calc(50% + .5px),transparent 0);
+}
+.error-axis i { position:absolute; inset-block:4px; }
+.error-axis .above { left:50%; background:#9e4c2d; border-radius:0 3px 3px 0; }
+.error-axis .below { right:50%; background:var(--teal); border-radius:3px 0 0 3px; }
+@media(max-width:900px) {
+  .forecast-review { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:650px) {
+  .record-actions button { flex:1 1 200px; }
+  .contribution { min-height:44px; gap:8px; padding-inline:8px; }
+}
+
+.masthead a, .map-source a, .text-link, .summary-context a,
+.scope-note a, .provenance-links a, footer a, summary { min-height:28px; }
+.map-source a, .summary-context a, .scope-note a { display:inline-flex; align-items:center; }
+.comparison-table .policy-choice { font-size:12px; }
+#scenarioSource, #scenarioSql { padding:6px 0; line-height:1.55; }
+.forecast-review button:focus-visible, .mode-switch button:focus-visible {
+  outline:3px solid #134e70;
+  outline-offset:3px;
+}
+@media(max-width:650px) {
+  .record-rates > div { overflow-wrap:anywhere; }
+  .playback input[type=range] { min-width:0; }
+  .summary-strip > div { min-width:0; }
+  .summary-strip strong { font-size:clamp(22px,7vw,29px); }
 }

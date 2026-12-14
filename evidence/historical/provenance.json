@@ -4,5 +4,13 @@
   "git_blob_sha1": "57dfb6192b9e4e85d295d21eba8a74e1d4b78686",
   "sha256": "42320d7d7dec40f2928d65dfd8b36a88522f3ea9640672cb05117014c2f9060a",
   "bytes": 20922,
-  "note": "Locally compared with the pinned Git tree and blob before capture; hashes establish byte identity, not publisher authentication."
+  "note": "Locally compared with the pinned Git tree and blob before capture; hashes establish byte identity, not publisher authentication.",
+  "modeling": {
+    "commit": "fa1931d700ef53dfa88fdd4004c0e5df46ffaa5a",
+    "path": "cascade/modeling.py",
+    "git_blob_sha1": "d70dada301fb5b73cd46dcde39e34ac89b6d78c1",
+    "sha256": "5ed45c8a7d3d3b3a5357a726a8e84fb78e868de93d03991a4f9d06a0b11acd69",
+    "bytes": 18579,
+    "note": "Exact archived implementation referenced by reports/model_evaluation.json, retained as data. It scores September by cutoff without a maturity guard at the October model-selection boundary."
+  }
 }

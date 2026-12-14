@@ -5,7 +5,7 @@ not a claim that a large GNN is necessary. No realized aircraft assignment enter
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import hashlib
 import json
@@ -25,6 +25,7 @@ from .ingest import atomic_text
 BASE_FEATURES = ["sched_n_2h", "hour", "dow", "month", "lag_rate_2h", "lag_rate_6h", "observed_n_2h", "backlog_n", "temp_c", "wind_ms", "visibility_m", "weather_age_min"]
 MODELS = ["seasonal", "rolling", "tabular", "temporal_residual", "graph_residual"]
 SEVERE_THRESHOLD = 0.5
+SELECTION_LOCK = datetime(2023, 10, 1)
 FEATURE_SQL = """
 SELECT airport, cutoff, target_rate, target_n, label_available_at,
        sched_n_2h, hour, dow, month, lag_rate_2h, lag_rate_6h,
@@ -55,6 +56,8 @@ def availability_audit(rows):
         for name in ("weather_available_at", "max_event_available_at"):
             if r.get(name) is not None and r[name] > r["cutoff"]:
                 violations.append((r["airport"], str(r["cutoff"]), name))
+        if r.get("label_available_at") is None or r["label_available_at"] < r["cutoff"] + timedelta(hours=14):
+            violations.append((r["airport"], str(r["cutoff"]), "missing or premature label timestamp"))
         if not 0 <= r["target_rate"] <= 1:
             violations.append((r["airport"], str(r["cutoff"]), "target range"))
     if violations:
@@ -211,7 +214,8 @@ def network_uncertainty(rows, temporal, graph):
 
 def persist_predictions(con,records):
     """One Arrow-to-SQL transaction preserves prior predictions until the new batch validates."""
-    names=['airport','cutoff','model','prediction','target_rate','target_n','split','fold']
+    if not records:
+        raise ValueError("Empty prediction batch, existing predictions preserved")
     schema=pa.schema([('airport',pa.string()),('cutoff',pa.timestamp('us')),('model',pa.string()),('prediction',pa.float64()),('target_rate',pa.float64()),('target_n',pa.int32()),('split',pa.string()),('fold',pa.string())])
     table=pa.Table.from_arrays([pa.array([r[i] for r in records],type=field.type) for i,field in enumerate(schema)],schema=schema)
     con.register('__cascade_prediction_batch',table)
@@ -229,9 +233,35 @@ def persist_predictions(con,records):
         con.unregister('__cascade_prediction_batch')
 
 
+def evaluation_folds(rows):
+    """Use the same eligible validation cells for tuning and family selection.
+
+    Cutoffs are UTC. An August outcome known in September can inform the
+    October choice. A September outcome pending at that choice cannot.
+    Held-out labels are used only to score the locked models afterwards.
+    """
+    periods = (
+        ("validation_august", datetime(2023, 8, 1), datetime(2023, 9, 1)),
+        ("validation_september", datetime(2023, 9, 1), SELECTION_LOCK),
+        ("heldout_oct_dec", SELECTION_LOCK, datetime(2024, 1, 1)),
+    )
+    for name, start, stop in periods:
+        train = [r for r in rows if r["label_available_at"] < start]
+        window = [r for r in rows if start <= r["cutoff"] < stop]
+        validation = start < SELECTION_LOCK
+        score = [r for r in window if r["label_available_at"] < SELECTION_LOCK] if validation else window
+        if len(train) < 100 or not score:
+            raise ValueError(f"{name} needs at least 100 mature training rows and an eligible evaluation")
+        yield name, start, stop, train, score, len(window) - len(score)
+
+
 def _run(db_path=Path("data/cascade.duckdb"), output_dir=Path("reports")):
+    with duckdb.connect(str(db_path)) as con:
+        return _evaluate(con, output_dir)
+
+
+def _evaluate(con, output_dir):
     start = time.perf_counter()
-    con = duckdb.connect(str(db_path))
     rows = load_rows(con)
     if not rows:
         raise ValueError("No labeled feature rows")
@@ -244,33 +274,30 @@ def _run(db_path=Path("data/cascade.duckdb"), output_dir=Path("reports")):
     airports = sorted({r["airport"] for r in rows})
     configs = [{"max_iter": 120, "max_leaf_nodes": 15, "learning_rate": .06, "l2_regularization": 10.0},
                {"max_iter": 180, "max_leaf_nodes": 31, "learning_rate": .05, "l2_regularization": 20.0}]
-    validation, evaluated_configs = [], []
+    # Freeze the scored rows before evaluating any candidate. The final
+    # period cannot supply a label for either parameter or family selection.
+    *validation, heldout = evaluation_folds(rows)
+    evaluated_configs = []
     for config in configs:
         folds = []
-        for month in (8, 9):
-            boundary = datetime(2023, month, 1)
-            end = datetime(2023, month + 1, 1)
-            tr = [r for r in rows if r["label_available_at"] < boundary]
-            va = [r for r in rows if boundary <= r["cutoff"] < end]
-            if len(tr) < 100 or not va:
-                continue
+        for _, boundary, _, tr, va, withheld in validation:
             t = time.perf_counter()
-            m = train_tabular(tr, airports, config)
-            p = np.clip(m.predict(matrix(va, airports)), 0, 1)
-            folds.append({"month": month, "train_n": len(tr), "test_n": len(va), "mae": metrics([r["target_rate"] for r in va], p)["mae"], "runtime_seconds": time.perf_counter() - t})
-        if folds:
-            evaluated_configs.append({"params": config, "folds": folds, "mean_mae": float(np.mean([f["mae"] for f in folds]))})
-    selected = min(evaluated_configs, key=lambda c: c["mean_mae"])["params"] if evaluated_configs else configs[0]
+            model = train_tabular(tr, airports, config)
+            p = np.clip(model.predict(matrix(va, airports)), 0, 1)
+            folds.append({
+                "month": boundary.month, "train_n": len(tr), "test_n": len(va),
+                "withheld_pending": withheld, "mae": metrics([r["target_rate"] for r in va], p)["mae"],
+                "runtime_seconds": time.perf_counter() - t,
+            })
+        evaluated_configs.append({"params": config, "folds": folds, "mean_mae": float(np.mean([f["mae"] for f in folds]))})
+    selected = min(evaluated_configs, key=lambda c: c["mean_mae"])["params"]
     prediction_records, fold_reports = [], []
-    graph_uncertainty = None
-    boundaries = [("validation_august", datetime(2023, 8, 1), datetime(2023, 9, 1), "validation"),
-                  ("validation_september", datetime(2023, 9, 1), datetime(2023, 10, 1), "validation"),
-                  ("heldout_oct_dec", datetime(2023, 10, 1), datetime(2024, 1, 1), "test")]
-    for fold, boundary, end, split in boundaries:
-        train = [r for r in rows if r["label_available_at"] < boundary]
-        test = [r for r in rows if boundary <= r["cutoff"] < end]
-        if len(train) < 100 or not test:
-            continue
+    for fold, boundary, end, train, test, withheld in (*validation, heldout):
+        split = "validation" if boundary < SELECTION_LOCK else "test"
+        if split == "test":
+            selected_model = min(
+                MODELS, key=lambda name: np.mean([f["models"][name]["mae"] for f in fold_reports])
+            )
         print(f"Evaluating {fold}: train={len(train)} eval={len(test)}", flush=True)
         pred, timings, residual_n = fit_predict(train, test, airports, selected, boundary)
         if split == "test":
@@ -286,21 +313,23 @@ def _run(db_path=Path("data/cascade.duckdb"), output_dir=Path("reports")):
                 if mask.any():
                     fold_metrics[model]["denominator_sensitivity"][str(minimum)] = metrics(np.array(y)[mask],p[mask],np.array(w)[mask])
             prediction_records.extend((r["airport"], r["cutoff"], model, float(v), float(r["target_rate"]), int(r["target_n"]), split, fold) for r, v in zip(test, p))
-        fold_reports.append({"fold": fold, "split": split, "fit_before": str(boundary), "evaluation_end_exclusive": str(end), "train_rows": len(train), "evaluation_rows": len(test), "max_training_label_available_at": str(max(r["label_available_at"] for r in train)), "out_of_time_residual_rows": residual_n, "models": fold_metrics})
-    persist_predictions(con,prediction_records)
-    heldout = next((f for f in fold_reports if f["split"] == "test"), None)
-    graph_difference = None
-    selected_model = "tabular"
-    if heldout:
-        graph_difference = heldout["models"]["temporal_residual"]["mae"] - heldout["models"]["graph_residual"]["mae"]
-        # Deployment choice is locked using validation folds only, not final test.
-        valid = [f for f in fold_reports if f["split"] == "validation"]
-        selected_model = min(MODELS, key=lambda m: np.mean([f["models"][m]["mae"] for f in valid])) if valid else "tabular"
+        fold_reports.append({
+            "fold": fold, "split": split, "fit_before": str(boundary),
+            "evaluation_end_exclusive": str(end), "train_rows": len(train),
+            "evaluation_rows": len(test), "withheld_pending": withheld,
+            "max_training_label_available_at": str(max(r["label_available_at"] for r in train)),
+            "max_evaluation_label_available_at": str(max(r["label_available_at"] for r in test)),
+            "out_of_time_residual_rows": residual_n, "models": fold_metrics,
+        })
+    persist_predictions(con, prediction_records)
+    final_metrics = fold_reports[-1]["models"]
+    graph_difference = final_metrics["temporal_residual"]["mae"] - final_metrics["graph_residual"]["mae"]
     report = {"run_id": "model-2023-" + hashlib.sha256(json.dumps({"params": selected, "data_sha256": data_sha, "code_sha256": code_sha}, sort_keys=True).encode()).hexdigest()[:12],
               "feature_query_sql": FEATURE_SQL, "feature_rows_sha256": data_sha, "implementation_sha256": code_sha,
               "target": "Fraction of scheduled departures in next 2h that cancel or depart >=15 minutes late", "horizon_hours": 2,
               "severe_threshold": SEVERE_THRESHOLD, "unit": "airport-hour cutoff with at least one scheduled target departure",
-              "selected_params": selected, "selected_model": selected_model, "selection_rule": "Lowest average August/September validation MAE; never selected using October-December labels",
+              "selected_params": selected, "selected_model": selected_model, "selection_lock_utc": SELECTION_LOCK.isoformat() + "Z",
+              "selection_rule": "Lowest mean August/September validation MAE using labels available strictly before the October 1 UTC selection lock",
               "tuning": evaluated_configs, "folds": fold_reports, "availability_audit": audit,
               "graph_contribution": {"comparison": "temporal_residual MAE minus graph_residual MAE, same tabular base and OOF residual rows", "heldout_mae_reduction": graph_difference, "uncertainty": graph_uncertainty, "interpretation": "Positive is an improvement; an observed negative result is retained. No claim of general superiority or significance."},
               "runtime_seconds": time.perf_counter() - start, "compute": {"numerical_workers":1,"prediction_persistence":"validated Arrow-to-SQL atomic transaction"},
@@ -308,7 +337,6 @@ def _run(db_path=Path("data/cascade.duckdb"), output_dir=Path("reports")):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     atomic_text(output_dir / "model_evaluation.json",json.dumps(report, indent=2, default=json_default, allow_nan=False) + "\n")
-    con.close()
     print(f"Model report: {output_dir / 'model_evaluation.json'}", flush=True)
     return report
 
